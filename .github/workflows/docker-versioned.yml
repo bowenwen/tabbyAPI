@@ -4,10 +4,12 @@ name: Build and publish versioned images
 # fork owner in the form `yyyy.mm.dd+exllamav3.x.y.z` (date = commit date of
 # the tabbyAPI commit that bumps the exllamav3 wheel pin, x.y.z = the
 # exllamav3 release version). Each image is pushed to GHCR under the same tag.
+#
+# Triggered by the `create` event (not `push`) because the tagged commits
+# predate this workflow file: a `push` event evaluates the workflow from the
+# pushed ref (absent there), while `create` reads it from the default branch.
 on:
-  push:
-    tags:
-      - '*+exllamav3.*'
+  create:
   workflow_dispatch:
     inputs:
       tag:
@@ -23,22 +25,26 @@ env:
 
 jobs:
   build-and-push-image:
+    # Only tag creations (or manual dispatch) build; skip branch creations.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'create' && github.event.ref_type == 'tag' && contains(github.event.ref, '+exllamav3.'))
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
-        with:
-          # Build from the pushed tag (or the dispatched tag), not main.
-          ref: ${{ github.event.inputs.tag || github.ref }}
-
       - name: Resolve image tag
         id: tag
         run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          TAG="${{ github.event.inputs.tag || github.event.ref }}"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "Building image for tag: $TAG"
+
+      - uses: actions/checkout@v4
+        with:
+          # Build from the tag, not main.
+          ref: ${{ steps.tag.outputs.tag }}
 
       - name: Log in to the Container registry
         uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
