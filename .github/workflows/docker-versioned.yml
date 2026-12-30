@@ -5,46 +5,63 @@ name: Build and publish versioned images
 # the tabbyAPI commit that bumps the exllamav3 wheel pin, x.y.z = the
 # exllamav3 release version). Each image is pushed to GHCR under the same tag.
 #
-# Triggered by the `create` event (not `push`) because the tagged commits
-# predate this workflow file: a `push` event evaluates the workflow from the
-# pushed ref (absent there), while `create` reads it from the default branch.
+# Triggered by pushing a change to `.github/build-tags.txt` on main (or manual
+# dispatch). A `push` of a tag cannot trigger this workflow because the tagged
+# commits predate this workflow file (push evaluates the workflow from the
+# pushed ref); main-push + a tag list avoids that and needs no API token.
 on:
-  create:
+  push:
+    branches: ['main']
+    paths:
+      - '.github/build-tags.txt'
   workflow_dispatch:
     inputs:
       tag:
         description: 'Existing tag to build (e.g. 2026.12.25+exllamav3.1.7.6)'
-        required: true
+        required: false
 
 concurrency:
-  group: "docker-versioned-${{ github.ref_name }}"
+  group: "docker-versioned-${{ github.event.inputs.tag || 'batch' }}"
   cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
 
 jobs:
+  resolve-tags:
+    runs-on: ubuntu-latest
+    outputs:
+      tags: ${{ steps.list.outputs.tags }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve tags to build
+        id: list
+        run: |
+          if [ -n "${{ github.event.inputs.tag }}" ]; then
+            echo "${{ github.event.inputs.tag }}" > /tmp/tags.txt
+          else
+            # One tag per line; blank lines and # comments ignored.
+            grep -vE '^\s*(#|$)' .github/build-tags.txt > /tmp/tags.txt || true
+          fi
+          echo "Tags to build:"; cat /tmp/tags.txt
+          JSON=$(python3 -c 'import json,sys; print(json.dumps([l.strip() for l in open("/tmp/tags.txt") if l.strip()]))')
+          echo "tags=$JSON" >> "$GITHUB_OUTPUT"
+
   build-and-push-image:
-    # Only tag creations (or manual dispatch) build; skip branch creations.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'create' && github.event.ref_type == 'tag' && contains(github.event.ref, '+exllamav3.'))
+    needs: resolve-tags
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.resolve-tags.outputs.tags) }}
     steps:
-      - name: Resolve image tag
-        id: tag
-        run: |
-          TAG="${{ github.event.inputs.tag || github.event.ref }}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "Building image for tag: $TAG"
-
       - uses: actions/checkout@v4
         with:
           # Build from the tag, not main.
-          ref: ${{ steps.tag.outputs.tag }}
+          ref: ${{ matrix.tag }}
 
       - name: Log in to the Container registry
         uses: docker/login-action@65b78e6e13532edd9afa3aa52ac7964289d1a9c1
@@ -67,10 +84,10 @@ jobs:
           context: .
           file: ./docker/Dockerfile
           push: true
-          tags: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ steps.tag.outputs.tag }}
+          tags: ${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:${{ matrix.tag }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-            org.opencontainers.image.version=${{ steps.tag.outputs.tag }}
+            org.opencontainers.image.version=${{ matrix.tag }}
           cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:buildcache-cu12
           cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ steps.image.outputs.name }}:buildcache-cu12,mode=max

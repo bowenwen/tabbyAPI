@@ -1,0 +1,2 @@
+# Tags to build, one per line (latest first). Trigger: push to main touching this file.
+2026.12.25+exllamav3.1.7.6
