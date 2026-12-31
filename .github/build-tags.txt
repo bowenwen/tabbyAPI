@@ -1,2 +1,3 @@
 # Tags to build, one per line (latest first). Trigger: push to main touching this file.
+# Image tag: git tag with + replaced by _ (e.g. 2026.12.25_exllamav3.1.7.6).
 2026.12.25+exllamav3.1.7.6
